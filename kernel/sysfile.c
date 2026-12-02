@@ -365,6 +365,59 @@ sys_open(void)
     return -1;
   }
 
+  if (ip->type == T_FIFO) {
+    // no se puede abrir lectura y escritura a la vez
+    if (omode & O_RDWR) {
+      iunlockput(ip);
+      end_op();
+      return -1;
+    }
+
+    // revisar si hay fd disponibles, si no limpiar y salir 
+    if ((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0) {
+      if (f)
+        fileclose(f);
+      iunlockput(ip);
+      end_op();
+      return -1;
+    }
+
+    // si el pipe no existe todavía, lo creamos y le asignamos un inodo
+    struct pipe *pi = ip->pipe;
+    if (pi == 0) {
+      pi = pipealloc_fifo(ip);
+      if (pi == 0) {
+        myproc()->ofile[fd] = 0;
+        fileclose(f);
+        iunlockput(ip);
+        end_op();
+        return -1;
+      }
+      ip->pipe = pi;
+    }
+
+    // armar f apuntando al pipe y aumentar el contador
+    f->type = FD_PIPE;
+    f->pipe = pi;
+    f->readable = !(omode & O_WRONLY);
+    f->writable = (omode & O_WRONLY) != 0;
+
+    pipeopen(pi, f->readable, f->writable);
+
+    // desbloqueamos por si hay q dormir
+    iunlockput(ip);
+    end_op();
+
+    // esperamos que haya al menos un proceso del otro lado
+    if (pipewait(pi, f->readable, f->writable) < 0) {
+      myproc()->ofile[fd] = 0;
+      fileclose(f);
+      return -1;
+    }
+
+    return fd;
+  }
+
   if ((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0) {
     if (f)
       fileclose(f);
@@ -422,6 +475,30 @@ sys_mknod(void)
   argint(2, &minor);
   if ((argstr(0, path, MAXPATH)) < 0 ||
       (ip = create(path, T_DEVICE, major, minor)) == 0) {
+    end_op();
+    return -1;
+  }
+  iunlockput(ip);
+  end_op();
+  return 0;
+}
+
+uint64
+sys_mkfifo(void)
+{
+  char path[MAXPATH];
+  int mode;
+  struct inode *ip;
+
+  if(argstr(0, path, MAXPATH) < 0)
+    return -1;
+  argint(1, &mode);
+
+  if(mode < 0)
+    return -1;
+
+  begin_op();
+  if((ip = create(path, T_FIFO, 0, 0)) == 0){
     end_op();
     return -1;
   }

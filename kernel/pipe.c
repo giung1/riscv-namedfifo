@@ -17,6 +17,9 @@ struct pipe {
   uint nwrite;   // number of bytes written
   int readopen;  // read fd is still open
   int writeopen; // write fd is still open
+  struct inode *ip; 
+  int had_readers; // flag to know if someone is reading
+  int had_writers; // flag to know if someone is writing
 };
 
 int
@@ -34,6 +37,7 @@ pipealloc(struct file **f0, struct file **f1)
   pi->writeopen = 1;
   pi->nwrite = 0;
   pi->nread = 0;
+  pi->ip = 0;
   initlock(&pi->lock, "pipe");
   (*f0)->type = FD_PIPE;
   (*f0)->readable = 1;
@@ -55,22 +59,107 @@ bad:
   return -1;
 }
 
+struct pipe *
+pipealloc_fifo(struct inode *ip)
+{
+  struct pipe *pi;
+
+  pi = (struct pipe *)kalloc();
+  if (pi == 0)
+    return 0;
+  pi->readopen = 0;
+  pi->writeopen = 0;
+  pi->nwrite = 0;
+  pi->nread = 0;
+  pi->ip = idup(ip);
+  pi->had_readers = 0;
+  pi->had_writers = 0;
+  initlock(&pi->lock, "pipe");
+  return pi;
+}
+
 void
 pipeclose(struct pipe *pi, int writable)
 {
+  struct inode *ip = pi->ip;
+  if (ip) {
+    begin_op(); // por si llega a tener q borrarse 
+    ilock(ip);
+  }
   acquire(&pi->lock);
   if (writable) {
-    pi->writeopen = 0;
-    wakeup(&pi->nread);
+    pi->writeopen--;
+    if (pi->writeopen == 0)
+      wakeup(&pi->nread);
   } else {
-    pi->readopen = 0;
-    wakeup(&pi->nwrite);
+    pi->readopen--;
+    if (pi->readopen == 0)
+      wakeup(&pi->nwrite);
   }
   if (pi->readopen == 0 && pi->writeopen == 0) {
     release(&pi->lock);
+    if (ip){
+      ip->pipe = 0;
+      iunlockput(ip);
+      end_op();
+    }
     kfree((char *)pi);
-  } else
-    release(&pi->lock);
+  } else {
+      release(&pi->lock);
+      if (ip) {
+        iunlock(ip);
+        end_op();
+      }
+    }
+}
+
+void
+pipeopen(struct pipe *pi, int readable, int writable)
+{
+  acquire(&pi->lock);
+  if (readable) {
+    pi->readopen++;
+    pi->had_readers = 1;
+    wakeup(&pi->readopen);    // avisa a escritores esperando un lector
+  }
+  if (writable) {
+    pi->writeopen++;
+    pi->had_writers = 1;
+    wakeup(&pi->writeopen);   // avisa a lectores esperando un escritor
+  }
+  release(&pi->lock);
+}
+
+int
+pipewait(struct pipe *pi, int readable, int writable)
+{
+  acquire(&pi->lock);
+  if (readable) {
+    while (pi->had_writers == 0) {
+      if (killed(myproc())) {
+        release(&pi->lock);
+        return -1;
+      }
+      sleep_prepare(&pi->writeopen);
+      release(&pi->lock);
+      sleep();
+      acquire(&pi->lock);
+    }
+  }
+  if (writable) {
+    while (pi->had_readers == 0) {
+      if (killed(myproc())) {
+        release(&pi->lock);
+        return -1;
+      }
+      sleep_prepare(&pi->readopen);
+      release(&pi->lock);
+      sleep();
+      acquire(&pi->lock);
+    }
+  }
+  release(&pi->lock);
+  return 0;
 }
 
 int
