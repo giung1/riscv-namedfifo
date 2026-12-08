@@ -17,13 +17,12 @@ main(int argc, char *argv[])
 
   if (fork() == 0) {
     fd = open("p", O_WRONLY);
-    write(fd, "hola", 4);
+    write(fd, "hola", 5);
     close(fd);
     exit(0);
   } else {
     fd = open("p", O_RDONLY);
-    int n = read(fd, buf, 4);
-    buf[n] = '\0';
+    read(fd, buf, sizeof(buf));
     printf("lei: %s\n", buf);
     close(fd);
     wait(0);

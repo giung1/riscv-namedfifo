@@ -17,10 +17,8 @@ main(int argc, char *argv[])
   if (fork() == 0) {
     printf("fifo en modo lectura, esperando al escritor ...\n");
     fd = open("p", O_RDONLY);
-    printf("lector: sali del open!\n");
-    int n = read(fd, buf, 4);
+    int n = read(fd, buf, sizeof(buf));
     if (n >= 0) {
-      buf[n] = '\0';
       printf("hijo lei: %s\n", buf);
     }
     close(fd);
@@ -29,7 +27,7 @@ main(int argc, char *argv[])
     pause(100); // fuerza que el hijo llegue primero y bloquee en open()
     printf("fifo en modo escritura, escribiendo ...\n");
     fd = open("p", O_WRONLY);
-    write(fd, "hola", 4);
+    write(fd, "hola\0", 5);
     close(fd);
     wait(0);
   }
