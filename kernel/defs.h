@@ -73,7 +73,6 @@ void            pipeclose(struct pipe*, int);
 int             piperead(struct pipe*, uint64, int);
 int             pipewrite(struct pipe*, uint64, int);
 struct pipe*    pipealloc_fifo(struct inode*);
-struct pipe*    pipealloc_raw(struct inode*);
 void            pipeopen(struct pipe*, int, int);
 int             pipewait(struct pipe*, int, int);
 
